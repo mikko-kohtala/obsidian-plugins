@@ -23,6 +23,11 @@ const STATUS_TEXT: Record<FixRun["status"], string> = {
 	cancelled: "Cancelled",
 };
 
+/** The note name in a vault path, without folder and .md. */
+function nameOf(path: string): string {
+	return path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, "");
+}
+
 /** The parts of a run's row in the list that change while it runs. */
 interface RunRow {
 	time: HTMLElement;
@@ -374,6 +379,16 @@ export class ReportView extends ItemView {
 			});
 		}
 
+		if (run.renamedFrom) {
+			header.createDiv({
+				cls: "fix-markdown-source",
+				text: `Renamed from: ${nameOf(run.renamedFrom)}`,
+			});
+		}
+		if (run.nameNote) {
+			header.createDiv({ cls: "fix-markdown-source", text: run.nameNote });
+		}
+
 		if (run.sourceUrl) {
 			const source = header.createDiv({ cls: "fix-markdown-source" });
 			source.createSpan({ text: "Source: " });
@@ -390,7 +405,8 @@ export class ReportView extends ItemView {
 			this.button(actions, "square", "Cancel", () => run.cancel());
 			return;
 		}
-		if (run.diff && run.diff.hunks.length > 0 && run.before !== undefined) {
+		const changed = run.diff && (run.diff.hunks.length > 0 || run.diff.tooLarge);
+		if ((changed || run.renamedFrom) && run.before !== undefined) {
 			this.button(actions, "undo-2", "Undo changes to the note", () => void this.undo(run));
 		}
 		const sessionId = run.result?.sessionId;
@@ -577,18 +593,28 @@ export class ReportView extends ItemView {
 			run.created.length > 0
 				? ` The ${run.created.length} new file(s) it made (such as attachments) are kept.`
 				: "";
+		const oldName = run.renamedFrom ? nameOf(run.renamedFrom) : null;
+		const rename = oldName ? ` It is named "${oldName}" again.` : "";
 		const ok = await confirm(
 			this.app,
 			"Undo the fix?",
 			editedSince
-				? `"${run.noteName}" has changed since the fix. Undoing puts back the note as it was before the fix and loses those later edits too.${extra}`
-				: `Put "${run.noteName}" back the way it was before the fix?${extra}`,
+				? `"${run.noteName}" has changed since the fix. Undoing puts back the note as it was before the fix and loses those later edits too.${rename}${extra}`
+				: `Put "${run.noteName}" back the way it was before the fix?${rename}${extra}`,
 			"Undo",
 		);
 		if (!ok) return;
 		await this.app.vault.modify(file, run.before);
 		run.diff = { hunks: [], added: 0, removed: 0, tooLarge: false };
 		run.undone = true;
+		if (oldName) {
+			if (await this.plugin.rename(file, oldName)) {
+				run.renamedFrom = undefined;
+				run.nameNote = undefined;
+			} else {
+				new Notice(`Another note is now named "${oldName}", so this one keeps its new name.`);
+			}
+		}
 		new Notice(`Undid the fix to "${run.noteName}".`, 5000);
 		this.renderList();
 		this.renderBody();

@@ -42,6 +42,13 @@ URL it was clipped from.
      attachments are kept), **Copy resume command** (`claude --resume <id>`, to
      carry on in a terminal from the vault) and **Fix again**.
 
+If the note's name says nothing about it (`Post by @someone on X`), Claude
+suggests a better one and the plugin renames the note through Obsidian, so links
+to it are updated. The report shows the old name, and Undo brings it back. If
+another note in the folder has that name, the new one gets a number and the
+report says so, as it may be the same article clipped twice. A name that is
+already good is left alone. The rules for a good name are in the skill.
+
 *Open the report panel* in settings picks when the panel appears: right away
 (default), when the fix is done, or only when you click the notice. The command
 *Show the fix report* opens it any time.
@@ -113,6 +120,7 @@ src/claude.ts    starts claude -p and follows its stream (no Obsidian imports)
 src/settings.ts  settings tab
 src/view.ts      the Fix report side panel
 src/diff.ts      line + word diff of the note (no Obsidian imports)
+src/name.ts      the file name Claude suggests (no Obsidian imports)
 src/runs.ts      what is kept about each run
 src/modals.ts    the confirmation dialog
 ```

@@ -26,6 +26,10 @@ export interface FixRun {
 	/** What changed in the note. Undefined until the run ends. */
 	diff?: NoteDiff;
 	undone?: boolean;
+	/** Where the note was before the run renamed it. Unset when it kept its name. */
+	renamedFrom?: string;
+	/** What the user should know about the name: a clash, a failure, a dry run's suggestion. */
+	nameNote?: string;
 	/** Other vault files the run created, changed or deleted. */
 	created: string[];
 	modified: string[];

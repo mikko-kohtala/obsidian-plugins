@@ -1,6 +1,7 @@
 import {
 	FileSystemAdapter,
 	MarkdownView,
+	normalizePath,
 	Notice,
 	Plugin,
 	setIcon,
@@ -10,6 +11,7 @@ import {
 import { runClaude } from "./claude";
 import { diffNote } from "./diff";
 import { confirm, formatDuration } from "./modals";
+import { FILENAME_INSTRUCTION, splitReport } from "./name";
 import type { FixRun } from "./runs";
 import {
 	DEFAULT_SETTINGS,
@@ -61,6 +63,7 @@ export function buildSystemPrompt(dryRun: boolean, confirmedProtected: boolean):
 		"While you work, say in a sentence what you found or are about to do before each step: the user watches these lines live.",
 		"Obsidian keeps its own copy of the note from before the run and shows the user a diff, so you do not need to make a backup.",
 		"Your final message is shown to the user as the report. Write it in Markdown with these sections, skipping any that would be empty: **What was wrong**, **What I changed**, **New files**, **Left as is** (with why). Be specific, name the place in the note, keep it short, and add nothing after it.",
+		FILENAME_INSTRUCTION,
 	];
 	if (confirmedProtected) {
 		lines.push(
@@ -329,6 +332,7 @@ export default class FixMarkdownPlugin extends Plugin {
 
 		await this.saveOpenEdits(file);
 		const url = this.noteSourceUrl(file);
+		const startName = file.basename;
 
 		const run: FixRun = {
 			id: this.nextId++,
@@ -424,6 +428,8 @@ export default class FixMarkdownPlugin extends Plugin {
 		// Claude's last message is the report, which has its own section.
 		const last = run.log[run.log.length - 1];
 		if (last?.kind === "text" && last.text.trim() === result.report.trim()) run.log.pop();
+		const { report, name } = splitReport(result.report);
+		result.report = report;
 		run.after = await adapter.read(file.path).catch(() => "");
 		run.diff = diffNote(run.before ?? "", run.after);
 		// A file changed while another fix ran is that fix's if only it named the
@@ -444,6 +450,8 @@ export default class FixMarkdownPlugin extends Plugin {
 		run.uncertain = [...run.created, ...run.modified, ...run.deleted].filter(
 			(path) => others.overlapped.has(path) && !mentions(run, path),
 		);
+		// If the user renamed the note meanwhile, keep their name.
+		if (name && result.ok && file.basename === startName) await this.applyName(run, file, name);
 		run.status = result.cancelled ? "cancelled" : result.ok ? "done" : "failed";
 		this.notifyViews(run, "state");
 
@@ -460,12 +468,57 @@ export default class FixMarkdownPlugin extends Plugin {
 					? "Checked"
 					: changed > 0
 						? `Fixed (${changed} lines changed)`
-						: "No changes needed in";
+						: run.renamedFrom
+							? "Renamed to"
+							: "No changes needed in";
 		const done = new Notice(
-			`${what} "${file.basename}" · ${formatDuration(result.durationMs)}${mode === "start" ? "" : ". Click for the report."}`,
-			mode === "start" ? 5000 : 0,
+			`${what} "${file.basename}" · ${formatDuration(result.durationMs)}${mode === "start" ? "" : ". Click for the report."}${run.nameNote ? `\n\n${run.nameNote}` : ""}`,
+			mode === "start" && !run.nameNote ? 5000 : 0,
 		);
 		this.onNoticeClick(done, () => void this.showReport(run.id));
+	}
+
+	/** Whether another file in the note's folder has this name. macOS ignores case. */
+	private isTaken(file: TFile, name: string): boolean {
+		const fileName = `${name}.${file.extension}`.toLowerCase();
+		return (file.parent?.children ?? []).some(
+			(other) => other !== file && other.name.toLowerCase() === fileName,
+		);
+	}
+
+	/** Rename the note in its folder. False when another file already has that name. */
+	async rename(file: TFile, name: string): Promise<boolean> {
+		if (this.isTaken(file, name)) return false;
+		// Unlike a rename on disk, this updates the links to the note.
+		await this.app.fileManager.renameFile(
+			file,
+			normalizePath(`${file.parent?.path ?? ""}/${name}.${file.extension}`),
+		);
+		return true;
+	}
+
+	/** Give the note the name Claude suggested, numbered if another note has it. */
+	private async applyName(run: FixRun, file: TFile, suggested: string): Promise<void> {
+		let name = suggested;
+		for (let n = 2; this.isTaken(file, name); n++) name = `${suggested} ${n}`;
+		if (name !== suggested) {
+			run.nameNote = `The folder already has a note named "${suggested}": check whether they are the same article.`;
+		}
+		if (name === file.basename) return;
+		if (run.dryRun) {
+			run.nameNote = [`A better file name would be "${name}".`, run.nameNote]
+				.filter(Boolean)
+				.join(" ");
+			return;
+		}
+		const from = file.path;
+		try {
+			await this.rename(file, name);
+			run.renamedFrom = from;
+		} catch (error) {
+			const reason = error instanceof Error ? error.message : String(error);
+			run.nameNote = `Could not rename to "${name}": ${reason}`;
+		}
 	}
 
 	private onNoticeClick(notice: Notice, action: () => void): void {
