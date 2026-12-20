@@ -1,10 +1,15 @@
 /* the header button of a note that is on the Kindle */
-.clickable-icon.send-to-kindle-done {
+.clickable-icon.send-to-kindle-done,
+.clickable-icon.send-to-kindle-busy {
 	color: var(--color-blue);
+}
+/* ...and while it is being worked on */
+.clickable-icon.send-to-kindle-busy svg {
+	animation: note-status-blink 1s ease-in-out infinite;
 }
 
 /* Note status badges after a note's name in the file explorer (noteStatus.ts).
-   The first two rules are the same in fix-markdown, send-to-kindle and print-note. */
+   All but the last rule are the same in fix-markdown, send-to-kindle and print-note. */
 .nav-file-title .note-status-badges {
 	display: inline-flex;
 	align-items: center;
@@ -17,6 +22,24 @@
 	display: inline-flex;
 	--icon-size: 13px;
 	--icon-stroke: 2px;
+}
+.note-status-badge.is-busy svg {
+	animation: note-status-blink 1s ease-in-out infinite;
+}
+@keyframes note-status-blink {
+	50% {
+		opacity: 0.2;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.note-status-badge.is-busy svg {
+		animation: none;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.clickable-icon.send-to-kindle-busy svg {
+		animation: none;
+	}
 }
 .note-status-badge[data-status="sent-to-kindle"] {
 	color: var(--color-blue);

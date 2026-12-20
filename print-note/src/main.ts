@@ -55,9 +55,11 @@ function printInPreview(pdfPath: string): Promise<void> {
 export default class PrintNotePlugin extends Plugin {
 	settings: PrintNoteSettings = DEFAULT_SETTINGS;
 
-	private busy = false;
+	/** The note being worked on: one at a time. */
+	private busyPath: string | null = null;
 	private ribbonIcon: HTMLElement | null = null;
 	private readonly headerButtons = new Map<MarkdownView, HTMLElement>();
+	private refreshBadges: () => void = () => {};
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
@@ -99,11 +101,13 @@ export default class PrintNotePlugin extends Plugin {
 		this.syncRibbonIcon();
 
 		// A printer after the name of every printed note in the file explorer.
-		addExplorerBadge(this, {
+		this.refreshBadges = addExplorerBadge(this, {
 			property: PRINTED,
 			icon: ICON,
 			label: (date) => `Sent to the printer on ${date}`,
 			order: 3,
+			busy: (file) => file.path === this.busyPath,
+			busyLabel: "Preparing the print",
 		});
 
 		this.addSettingTab(new PrintNoteSettingTab(this.app, this));
@@ -139,6 +143,13 @@ export default class PrintNotePlugin extends Plugin {
 		}
 	}
 
+	/** Blink the note's header button and explorer badge while its print is prepared. */
+	private setBusy(path: string | null): void {
+		this.busyPath = path;
+		this.syncHeaderButtons();
+		this.refreshBadges();
+	}
+
 	/** Keep one Print button in the header of every open note, lit once it is printed. */
 	syncHeaderButtons(): void {
 		const open = new Set<MarkdownView>();
@@ -160,11 +171,17 @@ export default class PrintNotePlugin extends Plugin {
 			this.headerButtons.delete(view);
 		}
 		for (const [view, button] of this.headerButtons) {
+			const busy = view.file !== null && view.file.path === this.busyPath;
 			const printed = view.file ? statusDate(this.app, view.file, PRINTED) : null;
-			button.toggleClass("print-note-done", printed !== null);
+			button.toggleClass("print-note-busy", busy);
+			button.toggleClass("print-note-done", !busy && printed !== null);
 			button.setAttribute(
 				"aria-label",
-				printed ? `Sent to the printer on ${printed}: print again` : LABEL,
+				busy
+					? "Preparing the print"
+					: printed
+						? `Sent to the printer on ${printed}: print again`
+						: LABEL,
 			);
 		}
 	}
@@ -203,11 +220,11 @@ export default class PrintNotePlugin extends Plugin {
 			new Notice("Print Note needs macOS: it prints through Preview.");
 			return null;
 		}
-		if (this.busy) {
+		if (this.busyPath !== null) {
 			new Notice("Already preparing a print.");
 			return null;
 		}
-		this.busy = true;
+		this.setBusy(file.path);
 		const progress = new Notice(`Preparing "${file.basename}" for printing…`, 0);
 		try {
 			await this.saveOpenEdits(file);
@@ -247,7 +264,7 @@ export default class PrintNotePlugin extends Plugin {
 			return null;
 		} finally {
 			progress.hide();
-			this.busy = false;
+			this.setBusy(null);
 		}
 	}
 }

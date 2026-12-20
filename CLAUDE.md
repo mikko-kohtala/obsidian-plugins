@@ -17,4 +17,4 @@ obsidian dev:console level=error    # check for errors
 
 ## Note status
 
-`fix-markdown`, `send-to-kindle` and `print-note` each mark a note with a dated property (`fixed`, `sent-to-kindle`, `printed`) and show it as an icon in the file explorer. They share `src/noteStatus.ts` by copy: change all three together (`cmp` them) and keep the first two badge rules in their `styles.css` the same.
+`fix-markdown`, `send-to-kindle` and `print-note` each mark a note with a dated property (`fixed`, `sent-to-kindle`, `printed`) and show it as an icon in the file explorer. They share `src/noteStatus.ts` by copy: change all three together (`cmp` them) and keep the badge rules in their `styles.css` the same (all but the last, which sets the colour). While a note is being fixed, sent or printed, its header button and its badge blink.

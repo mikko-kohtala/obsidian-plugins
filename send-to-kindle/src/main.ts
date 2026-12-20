@@ -28,7 +28,8 @@ const SENT = "sent-to-kindle";
 export default class SendToKindlePlugin extends Plugin {
 	settings: SendToKindleSettings = DEFAULT_SETTINGS;
 
-	private busy = false;
+	/** The note being worked on: one at a time. */
+	private busyPath: string | null = null;
 	private ribbonIcon: HTMLElement | null = null;
 	private readonly headerButtons = new Map<MarkdownView, HTMLElement>();
 	private refreshBadges: () => void = () => {};
@@ -85,6 +86,8 @@ export default class SendToKindlePlugin extends Plugin {
 			label: (date) => `Sent to the Kindle on ${date}`,
 			order: 2,
 			fallback: (file) => this.recordedDate(file),
+			busy: (file) => file.path === this.busyPath,
+			busyLabel: "Sending to the Kindle",
 		});
 
 		// The older record of sends is kept by path, so follow a renamed note.
@@ -132,6 +135,13 @@ export default class SendToKindlePlugin extends Plugin {
 		}
 	}
 
+	/** Blink the note's header button and explorer badge while it is being sent. */
+	private setBusy(path: string | null): void {
+		this.busyPath = path;
+		this.syncHeaderButtons();
+		this.refreshBadges();
+	}
+
 	/** The day this computer's own record says the note was sent: sends from before the property. */
 	private recordedDate(file: TFile): string | null {
 		const at = this.settings.sent[file.path]?.at;
@@ -164,9 +174,14 @@ export default class SendToKindlePlugin extends Plugin {
 			this.headerButtons.delete(view);
 		}
 		for (const [view, button] of this.headerButtons) {
+			const busy = view.file !== null && view.file.path === this.busyPath;
 			const sent = view.file ? this.sentDate(view.file) : null;
-			button.toggleClass("send-to-kindle-done", sent !== null);
-			button.setAttribute("aria-label", sent ? `Sent to the Kindle on ${sent}: send again` : LABEL);
+			button.toggleClass("send-to-kindle-busy", busy);
+			button.toggleClass("send-to-kindle-done", !busy && sent !== null);
+			button.setAttribute(
+				"aria-label",
+				busy ? "Sending to the Kindle" : sent ? `Sent to the Kindle on ${sent}: send again` : LABEL,
+			);
 		}
 	}
 
@@ -210,7 +225,7 @@ export default class SendToKindlePlugin extends Plugin {
 			new Notice("Send to Kindle needs a vault stored on this computer.");
 			return;
 		}
-		if (this.busy) {
+		if (this.busyPath !== null) {
 			new Notice("Already sending a note to the Kindle.");
 			return;
 		}
@@ -235,7 +250,7 @@ export default class SendToKindlePlugin extends Plugin {
 			if (!again) return;
 		}
 
-		this.busy = true;
+		this.setBusy(file.path);
 		const progress = new Notice(`Building "${file.basename}" for the Kindle…`, 0);
 		try {
 			await this.saveOpenEdits(file);
@@ -270,7 +285,7 @@ export default class SendToKindlePlugin extends Plugin {
 			else console.error(TAG, error);
 			new Notice(`Send to Kindle failed: ${message}`, 0);
 		} finally {
-			this.busy = false;
+			this.setBusy(null);
 		}
 	}
 }

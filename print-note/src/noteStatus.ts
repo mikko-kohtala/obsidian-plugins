@@ -18,6 +18,10 @@ export interface StatusBadge {
 	order: number;
 	/** A date for notes that have no property, from records older than it. */
 	fallback?: (file: TFile) => string | null;
+	/** True while the note is being worked on: its badge shows and blinks. */
+	busy?: (file: TFile) => boolean;
+	/** Tooltip while busy. */
+	busyLabel?: string;
 }
 
 const BOX = "note-status-badges";
@@ -97,8 +101,9 @@ export async function setStatus(
 }
 
 /**
- * Show the badge after the name of every note that has the status. Returns a
- * function that redraws the badges, for when a fallback record changes.
+ * Show the badge after the name of every note that has the status, blinking
+ * while the note is busy. Returns a function that redraws the badges, for when
+ * a fallback record or the busy state changes.
  */
 export function addExplorerBadge(plugin: Plugin, badge: StatusBadge): () => void {
 	const { app } = plugin;
@@ -106,19 +111,22 @@ export function addExplorerBadge(plugin: Plugin, badge: StatusBadge): () => void
 	const mine = `.${BADGE}[data-status="${badge.property}"]`;
 	let queued = false;
 
-	const dateOf = (path: string | undefined): string | null => {
+	const noteAt = (path: string | undefined): TFile | null => {
 		const file = path ? app.vault.getAbstractFileByPath(path) : null;
-		if (!(file instanceof TFile) || file.extension !== "md") return null;
-		return statusDate(app, file, badge.property) ?? badge.fallback?.(file) ?? null;
+		return file instanceof TFile && file.extension === "md" ? file : null;
 	};
 
 	// Changes the row only when it is wrong: every change here wakes the
 	// observers again, the other plugins' too, and that has to settle.
 	const decorate = (row: HTMLElement): void => {
-		const date = dateOf(row.dataset["path"]);
+		const file = noteAt(row.dataset["path"]);
+		const busy = file ? (badge.busy?.(file) ?? false) : false;
+		const date = file
+			? (statusDate(app, file, badge.property) ?? badge.fallback?.(file) ?? null)
+			: null;
 		let box = row.querySelector<HTMLElement>(`:scope > .${BOX}`);
 		let el = box?.querySelector<HTMLElement>(mine) ?? null;
-		if (!date) {
+		if (!date && !busy) {
 			el?.remove();
 			if (box && box.childElementCount === 0) box.remove();
 			return;
@@ -129,7 +137,8 @@ export function addExplorerBadge(plugin: Plugin, badge: StatusBadge): () => void
 			el.style.order = String(badge.order);
 			setIcon(el, badge.icon);
 		}
-		const label = badge.label(date);
+		if (el.hasClass("is-busy") !== busy) el.toggleClass("is-busy", busy);
+		const label = busy || !date ? (badge.busyLabel ?? "Working…") : badge.label(date);
 		if (el.getAttribute("aria-label") !== label) el.setAttribute("aria-label", label);
 	};
 

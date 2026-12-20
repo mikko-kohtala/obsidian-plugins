@@ -120,10 +120,10 @@
 
 /* the wand in a note's header and the status bar, while a fix runs */
 .clickable-icon.fix-markdown-busy {
-	color: var(--interactive-accent);
+	color: var(--color-green);
 }
 .clickable-icon.fix-markdown-busy svg {
-	animation: fix-markdown-pulse 1.5s ease-in-out infinite;
+	animation: note-status-blink 1s ease-in-out infinite;
 }
 .fix-markdown-statusbar {
 	display: inline-flex;
@@ -337,7 +337,7 @@
 }
 
 /* Note status badges after a note's name in the file explorer (noteStatus.ts).
-   The first two rules are the same in fix-markdown, send-to-kindle and print-note. */
+   All but the last rule are the same in fix-markdown, send-to-kindle and print-note. */
 .nav-file-title .note-status-badges {
 	display: inline-flex;
 	align-items: center;
@@ -350,6 +350,19 @@
 	display: inline-flex;
 	--icon-size: 13px;
 	--icon-stroke: 2px;
+}
+.note-status-badge.is-busy svg {
+	animation: note-status-blink 1s ease-in-out infinite;
+}
+@keyframes note-status-blink {
+	50% {
+		opacity: 0.2;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.note-status-badge.is-busy svg {
+		animation: none;
+	}
 }
 .note-status-badge[data-status="fixed"] {
 	color: var(--color-green);

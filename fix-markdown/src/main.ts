@@ -90,6 +90,7 @@ export default class FixMarkdownPlugin extends Plugin {
 	private ribbonIcon: HTMLElement | null = null;
 	private statusBarEl: HTMLElement | null = null;
 	private readonly headerButtons = new Map<MarkdownView, HTMLElement>();
+	private refreshBadges: () => void = () => {};
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
@@ -155,11 +156,13 @@ export default class FixMarkdownPlugin extends Plugin {
 		this.syncRibbonIcon();
 
 		// A wand after the name of every fixed note in the file explorer.
-		addExplorerBadge(this, {
+		this.refreshBadges = addExplorerBadge(this, {
 			property: FIXED,
 			icon: ICON,
 			label: (date) => `Fixed with Claude on ${date}`,
 			order: 1,
+			busy: (file) => this.runningRun(file.path) !== undefined,
+			busyLabel: "Claude is fixing this note",
 		});
 
 		// Runs are matched to notes by path, so follow a note when it is renamed.
@@ -306,6 +309,7 @@ export default class FixMarkdownPlugin extends Plugin {
 		if (change === "state") {
 			this.syncHeaderButtons();
 			this.syncStatusBar();
+			this.refreshBadges();
 		}
 	}
 
