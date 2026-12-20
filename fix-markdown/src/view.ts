@@ -12,6 +12,7 @@ import {
 import { elide, type DiffLine, type Segment } from "./diff";
 import type FixMarkdownPlugin from "./main";
 import { confirm, formatDuration } from "./modals";
+import { propertyIn, withProperty } from "./noteStatus";
 import type { FixRun, LogEntry } from "./runs";
 
 export const REPORT_VIEW = "mikko-fix-markdown-report";
@@ -22,6 +23,13 @@ const STATUS_TEXT: Record<FixRun["status"], string> = {
 	failed: "Failed",
 	cancelled: "Cancelled",
 };
+
+/** Marks the other plugins put on a note (see noteStatus.ts), which Undo leaves alone. */
+const KEPT_ON_UNDO = ["sent-to-kindle", "printed"];
+
+function withoutKept(text: string): string {
+	return KEPT_ON_UNDO.reduce((rest, property) => withProperty(rest, property, null), text);
+}
 
 /** The note name in a vault path, without folder and .md. */
 function nameOf(path: string): string {
@@ -588,7 +596,8 @@ export class ReportView extends ItemView {
 			return;
 		}
 		const now = await this.app.vault.adapter.read(run.notePath);
-		const editedSince = now !== run.after;
+		// Being sent or printed since is not an edit.
+		const editedSince = withoutKept(now) !== withoutKept(run.after ?? "");
 		const extra =
 			run.created.length > 0
 				? ` The ${run.created.length} new file(s) it made (such as attachments) are kept.`
@@ -604,7 +613,14 @@ export class ReportView extends ItemView {
 			"Undo",
 		);
 		if (!ok) return;
-		await this.app.vault.modify(file, run.before);
+		// The note from before the fix has no marks from since: keep those of the
+		// other plugins (sent to the Kindle, printed), which are still true.
+		let restored = run.before;
+		for (const property of KEPT_ON_UNDO) {
+			const value = propertyIn(now, property);
+			if (value !== null) restored = withProperty(restored, property, value);
+		}
+		await this.app.vault.modify(file, restored);
 		run.diff = { hunks: [], added: 0, removed: 0, tooLarge: false };
 		run.undone = true;
 		if (oldName) {

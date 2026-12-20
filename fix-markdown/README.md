@@ -77,6 +77,18 @@ Each run lists the other files that changed while it ran. With two fixes
 running, a file goes to the run whose commands or edits named it; a file
 neither named is listed under both, marked *maybe*.
 
+## Marking fixed notes
+
+A fix that ends well writes `fixed: <date>` into the note's properties (a dry
+run does not). Every note with that property gets a green wand after its name in
+the file explorer, and the wand in its header turns green. Undo takes the mark
+away again, and leaves the marks of Send to Kindle and Print Note in place.
+
+The mark is in the note so that it follows renames and moves and reaches the
+other computers with the vault. `src/noteStatus.ts` does this; the same file is
+in `send-to-kindle` and `print-note`, which add their own icons to the same row.
+Keep the three copies identical.
+
 ## Always the local Claude
 
 The plugin starts the `claude` binary itself (default `~/.local/bin/claude`) and

@@ -1,0 +1,23 @@
+/* the header button of a note that has been printed */
+.clickable-icon.print-note-done {
+	color: var(--color-orange);
+}
+
+/* Note status badges after a note's name in the file explorer (noteStatus.ts).
+   The first two rules are the same in fix-markdown, send-to-kindle and print-note. */
+.nav-file-title .note-status-badges {
+	display: inline-flex;
+	align-items: center;
+	flex-shrink: 0;
+	gap: var(--size-2-2);
+	margin-inline-start: auto;
+	padding-inline-start: var(--size-4-2);
+}
+.note-status-badge {
+	display: inline-flex;
+	--icon-size: 13px;
+	--icon-stroke: 2px;
+}
+.note-status-badge[data-status="printed"] {
+	color: var(--color-orange);
+}

@@ -12,6 +12,7 @@ import { runClaude } from "./claude";
 import { diffNote } from "./diff";
 import { confirm, formatDuration } from "./modals";
 import { FILENAME_INSTRUCTION, splitReport } from "./name";
+import { addExplorerBadge, statusDate, today, withProperty } from "./noteStatus";
 import type { FixRun } from "./runs";
 import {
 	DEFAULT_SETTINGS,
@@ -23,6 +24,8 @@ import { REPORT_VIEW, ReportView } from "./view";
 
 const ICON = "wand-2";
 const LABEL = "Fix Markdown with Claude";
+/** The property a fixed note gets, with the date. */
+export const FIXED = "fixed";
 /** Runs kept for the report panel's picker. */
 const KEEP_RUNS = 20;
 /** Cap on what is kept of a run's tool calls for tracing file changes. */
@@ -148,7 +151,16 @@ export default class FixMarkdownPlugin extends Plugin {
 		// A tab can switch notes without a layout change: keep its button's state right.
 		this.registerEvent(this.app.workspace.on("file-open", () => this.syncHeaderButtons()));
 		this.app.workspace.onLayoutReady(() => this.syncHeaderButtons());
+		this.registerEvent(this.app.metadataCache.on("changed", () => this.syncHeaderButtons()));
 		this.syncRibbonIcon();
+
+		// A wand after the name of every fixed note in the file explorer.
+		addExplorerBadge(this, {
+			property: FIXED,
+			icon: ICON,
+			label: (date) => `Fixed with Claude on ${date}`,
+			order: 1,
+		});
 
 		// Runs are matched to notes by path, so follow a note when it is renamed.
 		this.registerEvent(
@@ -256,8 +268,17 @@ export default class FixMarkdownPlugin extends Plugin {
 		}
 		for (const [view, button] of this.headerButtons) {
 			const busy = view.file ? this.runningRun(view.file.path) !== undefined : false;
+			const fixed = view.file ? statusDate(this.app, view.file, FIXED) : null;
 			button.toggleClass("fix-markdown-busy", busy);
-			button.setAttribute("aria-label", busy ? "Claude is fixing this note: show progress" : LABEL);
+			button.toggleClass("fix-markdown-done", !busy && fixed !== null);
+			button.setAttribute(
+				"aria-label",
+				busy
+					? "Claude is fixing this note: show progress"
+					: fixed
+						? `Fixed with Claude on ${fixed}: fix again`
+						: LABEL,
+			);
 		}
 	}
 
@@ -432,6 +453,15 @@ export default class FixMarkdownPlugin extends Plugin {
 		result.report = report;
 		run.after = await adapter.read(file.path).catch(() => "");
 		run.diff = diffNote(run.before ?? "", run.after);
+		// Mark the note as fixed, after the diff so the mark is not shown as a
+		// change, and before `after` is kept so Undo does not see it as a later edit.
+		if (result.ok && !dryRun && run.after !== "") {
+			const marked = withProperty(run.after, FIXED, today());
+			if (marked !== run.after) {
+				await adapter.write(file.path, marked);
+				run.after = marked;
+			}
+		}
 		// A file changed while another fix ran is that fix's if only it named the
 		// file; if neither did, it stays here, marked as uncertain.
 		const theirs = (path: string): boolean =>

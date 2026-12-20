@@ -31,6 +31,19 @@ Emailing a note that was already emailed asks first: Amazon never replaces a
 document, so a second send is a second copy in the library. A USB copy replaces
 the file on the device.
 
+## Marking sent notes
+
+A send by email or USB writes `sent-to-kindle: <date>` into the note's
+properties. Every note with that property gets a blue icon after its name in the
+file explorer, and the button in its header turns blue. It means the note was
+handed to Mail or copied, not that Amazon delivered it. Delete the property to
+take the mark away.
+
+Notes sent before this existed show the icon from this computer's older record
+(`sent` in `data.json`), as long as they are still at the same path.
+`src/noteStatus.ts` is shared with `fix-markdown` and `print-note`: keep the
+three copies identical.
+
 ## Requirements
 
 - The `kindle-epub` checkout (default `~/code/mikko/kindle-epub`, changeable in

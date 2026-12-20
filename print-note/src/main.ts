@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { join } from "path";
 import { MarkdownView, Notice, Platform, Plugin, TFile } from "obsidian";
+import { addExplorerBadge, setStatus, statusDate, today } from "./noteStatus";
 import { buildPage, printToPdf } from "./render";
 import {
 	DEFAULT_SETTINGS,
@@ -13,6 +14,8 @@ import {
 
 const ICON = "printer";
 const LABEL = "Print note";
+/** The property a printed note gets, with the date. */
+const PRINTED = "printed";
 
 function run(file: string, args: string[]): Promise<void> {
 	return new Promise((resolve, reject) => {
@@ -89,8 +92,19 @@ export default class PrintNotePlugin extends Plugin {
 
 		this.registerEvent(this.app.workspace.on("layout-change", () => this.syncHeaderButtons()));
 		this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.syncHeaderButtons()));
+		// A tab can switch notes without a layout change: keep its button's state right.
+		this.registerEvent(this.app.workspace.on("file-open", () => this.syncHeaderButtons()));
+		this.registerEvent(this.app.metadataCache.on("changed", () => this.syncHeaderButtons()));
 		this.app.workspace.onLayoutReady(() => this.syncHeaderButtons());
 		this.syncRibbonIcon();
+
+		// A printer after the name of every printed note in the file explorer.
+		addExplorerBadge(this, {
+			property: PRINTED,
+			icon: ICON,
+			label: (date) => `Sent to the printer on ${date}`,
+			order: 3,
+		});
 
 		this.addSettingTab(new PrintNoteSettingTab(this.app, this));
 	}
@@ -125,7 +139,7 @@ export default class PrintNotePlugin extends Plugin {
 		}
 	}
 
-	/** Keep one Print button in the header of every open note. */
+	/** Keep one Print button in the header of every open note, lit once it is printed. */
 	syncHeaderButtons(): void {
 		const open = new Set<MarkdownView>();
 		if (this.settings.showHeaderButton) {
@@ -144,6 +158,14 @@ export default class PrintNotePlugin extends Plugin {
 			if (open.has(view)) continue;
 			button.remove();
 			this.headerButtons.delete(view);
+		}
+		for (const [view, button] of this.headerButtons) {
+			const printed = view.file ? statusDate(this.app, view.file, PRINTED) : null;
+			button.toggleClass("print-note-done", printed !== null);
+			button.setAttribute(
+				"aria-label",
+				printed ? `Sent to the printer on ${printed}: print again` : LABEL,
+			);
 		}
 	}
 
@@ -203,6 +225,9 @@ export default class PrintNotePlugin extends Plugin {
 					await run("open", ["-a", "Preview", pdfPath]);
 					new Notice("Opened in Preview. Press ⌘P to print.", 8000);
 				}
+				// The print dialog is as far as this can see: cancelling it there
+				// still leaves the mark, which can be deleted in the note's properties.
+				await setStatus(this.app, file, PRINTED, today());
 			} else if (after === "preview") {
 				await run("open", ["-a", "Preview", pdfPath]);
 			} else {

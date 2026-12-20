@@ -14,3 +14,7 @@ The vault at `/Users/mikko/obsidian` loads each plugin through a symlink to its 
 obsidian plugin:reload id=<plugin id>
 obsidian dev:console level=error    # check for errors
 ```
+
+## Note status
+
+`fix-markdown`, `send-to-kindle` and `print-note` each mark a note with a dated property (`fixed`, `sent-to-kindle`, `printed`) and show it as an icon in the file explorer. They share `src/noteStatus.ts` by copy: change all three together (`cmp` them) and keep the first two badge rules in their `styles.css` the same.

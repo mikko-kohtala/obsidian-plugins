@@ -29,6 +29,17 @@ source line, page numbers and the buttons can be switched in settings too.
 
 The first print makes macOS ask whether Obsidian may control Preview.
 
+## Marking printed notes
+
+Opening the print dialog writes `printed: <date>` into the note's properties
+(opening or saving the PDF does not). Every note with that property gets an
+orange printer after its name in the file explorer, and the button in its header
+turns orange. The plugin can't see whether the dialog was cancelled: delete the
+property to take the mark away.
+
+`src/noteStatus.ts` is shared with `fix-markdown` and `send-to-kindle`: keep the
+three copies identical.
+
 ## Install
 
 ```bash

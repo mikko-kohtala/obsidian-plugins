@@ -11,6 +11,7 @@ import {
 	type Delivery,
 	type ToolOptions,
 } from "./kindle";
+import { addExplorerBadge, isoDate, setStatus, statusDate, today } from "./noteStatus";
 import {
 	DEFAULT_SETTINGS,
 	SendToKindleSettingTab,
@@ -21,6 +22,8 @@ import {
 const ICON = "send";
 const LABEL = "Send to Kindle";
 const TAG = "[send-to-kindle]";
+/** The property a sent note gets, with the date. */
+const SENT = "sent-to-kindle";
 
 export default class SendToKindlePlugin extends Plugin {
 	settings: SendToKindleSettings = DEFAULT_SETTINGS;
@@ -28,6 +31,7 @@ export default class SendToKindlePlugin extends Plugin {
 	private busy = false;
 	private ribbonIcon: HTMLElement | null = null;
 	private readonly headerButtons = new Map<MarkdownView, HTMLElement>();
+	private refreshBadges: () => void = () => {};
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
@@ -68,8 +72,31 @@ export default class SendToKindlePlugin extends Plugin {
 
 		this.registerEvent(this.app.workspace.on("layout-change", () => this.syncHeaderButtons()));
 		this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.syncHeaderButtons()));
+		// A tab can switch notes without a layout change: keep its button's state right.
+		this.registerEvent(this.app.workspace.on("file-open", () => this.syncHeaderButtons()));
+		this.registerEvent(this.app.metadataCache.on("changed", () => this.syncHeaderButtons()));
 		this.app.workspace.onLayoutReady(() => this.syncHeaderButtons());
 		this.syncRibbonIcon();
+
+		// An icon after the name of every sent note in the file explorer.
+		this.refreshBadges = addExplorerBadge(this, {
+			property: SENT,
+			icon: ICON,
+			label: (date) => `Sent to the Kindle on ${date}`,
+			order: 2,
+			fallback: (file) => this.recordedDate(file),
+		});
+
+		// The older record of sends is kept by path, so follow a renamed note.
+		this.registerEvent(
+			this.app.vault.on("rename", (file, oldPath) => {
+				const record = this.settings.sent[oldPath];
+				if (!(file instanceof TFile) || !record) return;
+				delete this.settings.sent[oldPath];
+				this.settings.sent[file.path] = record;
+				void this.saveSettings();
+			}),
+		);
 
 		this.addSettingTab(new SendToKindleSettingTab(this.app, this));
 	}
@@ -105,7 +132,18 @@ export default class SendToKindlePlugin extends Plugin {
 		}
 	}
 
-	/** Keep one Send to Kindle button in the header of every open note. */
+	/** The day this computer's own record says the note was sent: sends from before the property. */
+	private recordedDate(file: TFile): string | null {
+		const at = this.settings.sent[file.path]?.at;
+		return at ? isoDate(new Date(at)) : null;
+	}
+
+	/** The day the note was sent to the Kindle, from this or another computer. */
+	sentDate(file: TFile): string | null {
+		return statusDate(this.app, file, SENT) ?? this.recordedDate(file);
+	}
+
+	/** Keep one Send to Kindle button in the header of every open note, lit once it is sent. */
 	syncHeaderButtons(): void {
 		const open = new Set<MarkdownView>();
 		if (this.settings.showHeaderButton) {
@@ -124,6 +162,11 @@ export default class SendToKindlePlugin extends Plugin {
 			if (open.has(view)) continue;
 			button.remove();
 			this.headerButtons.delete(view);
+		}
+		for (const [view, button] of this.headerButtons) {
+			const sent = view.file ? this.sentDate(view.file) : null;
+			button.toggleClass("send-to-kindle-done", sent !== null);
+			button.setAttribute("aria-label", sent ? `Sent to the Kindle on ${sent}: send again` : LABEL);
 		}
 	}
 
@@ -175,13 +218,18 @@ export default class SendToKindlePlugin extends Plugin {
 		const delivery = this.resolveDelivery(choice);
 
 		// Amazon never replaces an emailed document: a second send is a second copy.
+		// The record knows how this computer sent it; the note's property also
+		// knows about a send from another computer, but not how.
 		const previous = this.settings.sent[file.path];
-		if (delivery === "email" && previous?.delivery === "email") {
-			const when = new Date(previous.at).toLocaleString();
+		const marked = statusDate(this.app, file, SENT);
+		if (delivery === "email" && (previous ? previous.delivery === "email" : marked !== null)) {
+			const how = previous
+				? `emailed to the Kindle on ${new Date(previous.at).toLocaleString()}`
+				: `sent to the Kindle on ${marked}`;
 			const again = await confirm(
 				this.app,
 				"Send again?",
-				`"${file.basename}" was already emailed to the Kindle on ${when}. Sending it again adds a second copy to your library.`,
+				`"${file.basename}" was already ${how}. Sending it again adds a second copy to your library.`,
 				"Send again",
 			);
 			if (!again) return;
@@ -203,6 +251,9 @@ export default class SendToKindlePlugin extends Plugin {
 			} else {
 				this.settings.sent[file.path] = { at: new Date().toISOString(), delivery };
 				await this.saveSettings();
+				await setStatus(this.app, file, SENT, today());
+				this.refreshBadges();
+				this.syncHeaderButtons();
 			}
 
 			const notes = [...built.warnings, result.warning].filter(Boolean);
