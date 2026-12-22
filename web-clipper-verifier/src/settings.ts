@@ -16,7 +16,7 @@ export interface WebClipperVerifierSettings {
 
 export const DEFAULT_SETTINGS: WebClipperVerifierSettings = {
 	provider: "claude",
-	claudeModel: "claude-haiku-4-5",
+	claudeModel: "claude-haiku-5-5",
 	geminiModel: "gemini-3-flash-preview",
 	moonshotModel: "kimi-k2.5",
 	timeoutMs: 120000,
@@ -34,9 +34,12 @@ export const SECRET_IDS = {
 } as const;
 
 const MODEL_ALIASES: Record<string, string> = {
-	haiku: "claude-haiku-4-5",
-	sonnet: "claude-sonnet-4-6",
-	opus: "claude-opus-4-6",
+	haiku: "claude-haiku-5-5",
+	sonnet: "claude-sonnet-5-6",
+	opus: "claude-opus-5-6",
+	"claude-haiku-4-5": "claude-haiku-5-5",
+	"claude-sonnet-4-6": "claude-sonnet-5-6",
+	"claude-opus-4-6": "claude-opus-5-6",
 };
 
 export function migrateModel(model: string): string {
@@ -86,9 +89,9 @@ export class WebClipperVerifierSettingTab extends PluginSettingTab {
 				.setDesc("Claude model to use. Haiku is fast and cheap, Sonnet is more capable.")
 				.addDropdown((dropdown) =>
 					dropdown
-						.addOption("claude-haiku-4-5", "Haiku (fast)")
-						.addOption("claude-sonnet-4-6", "Sonnet")
-						.addOption("claude-opus-4-6", "Opus")
+						.addOption("claude-haiku-5-5", "Haiku 5.5 (fast)")
+						.addOption("claude-sonnet-5-6", "Sonnet 5.6")
+						.addOption("claude-opus-5-6", "Opus 5.6")
 						.setValue(this.plugin.settings.claudeModel)
 						.onChange(async (value) => {
 							this.plugin.settings.claudeModel = value;
