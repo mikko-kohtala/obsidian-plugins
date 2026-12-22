@@ -8,9 +8,9 @@ import type FixMarkdownPlugin from "./main";
  * typed in under "Custom…".
  */
 const MODELS: { id: string; label: string }[] = [
-	{ id: "claude-opus-5-5", label: "Opus 5.5" },
+	{ id: "claude-opus-5-6", label: "Opus 5.6" },
 	{ id: "claude-fable-5-2", label: "Fable 5.2" },
-	{ id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
+	{ id: "claude-sonnet-5-6", label: "Sonnet 5.6" },
 	{ id: "claude-haiku-5-5", label: "Haiku 5.5" },
 	{ id: "", label: "Claude Code's default" },
 ];
@@ -44,7 +44,7 @@ export const DEFAULT_SETTINGS: FixMarkdownSettings = {
 	claudePath: "~/.local/bin/claude",
 	skill: "fix-markdown-file",
 	permissionMode: "auto",
-	model: "claude-opus-5-5",
+	model: "claude-opus-5-6",
 	effort: "medium",
 	timeoutMinutes: 20,
 	confirmFolders: "wiki/sources/",
@@ -135,11 +135,11 @@ export class FixMarkdownSettingTab extends PluginSettingTab {
 			new Setting(containerEl)
 				.setName("Custom model")
 				.setDesc(
-					"A model id such as claude-opus-5-5, or an alias such as opus, which always means the newest Opus.",
+					"A model id such as claude-opus-5-6, or an alias such as opus, which always means the newest Opus.",
 				)
 				.addText((text) =>
 					text
-						.setPlaceholder("claude-opus-5-5")
+						.setPlaceholder("claude-opus-5-6")
 						.setValue(listed ? "" : settings.model)
 						.onChange(async (value) => {
 							settings.model = value.trim();
