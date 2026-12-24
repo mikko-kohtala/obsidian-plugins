@@ -5,6 +5,8 @@ import {
 	MarkdownRenderer,
 	MarkdownView,
 	Notice,
+	Platform,
+	Scope,
 	setIcon,
 	TFile,
 	type WorkspaceLeaf,
@@ -36,6 +38,18 @@ function nameOf(path: string): string {
 	return path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, "");
 }
 
+/** The instruction box under a report or a not-yet-fixed note, and its button. */
+interface Ask {
+	placeholder: string;
+	icon: string;
+	label: string;
+	/** The button's tooltip: what sending does. */
+	hint: string;
+	/** False when there is nothing to send without instructions. */
+	optional: boolean;
+	send: (instructions: string) => void;
+}
+
 /** The parts of a run's row in the list that change while it runs. */
 interface RunRow {
 	time: HTMLElement;
@@ -65,6 +79,13 @@ export class ReportView extends ItemView {
 	private elapsedEl: HTMLElement | null = null;
 	private logEl: HTMLElement | null = null;
 	private logCount = 0;
+	/** Instructions typed but not sent, by note path: they outlast a re-render. */
+	private readonly drafts = new Map<string, string>();
+	/** The instruction box on screen, if the body has one, and the note it is for. */
+	private askEl: HTMLTextAreaElement | null = null;
+	private askPath: string | null = null;
+	/** The box's keys, in force while the cursor is in it. */
+	private askScope: Scope | null = null;
 
 	constructor(
 		leaf: WorkspaceLeaf,
@@ -110,7 +131,16 @@ export class ReportView extends ItemView {
 	}
 
 	async onClose(): Promise<void> {
+		this.dropAsk();
 		this.renderer.unload();
+	}
+
+	/** Forget the instruction box on screen. Removing it while focused sends no blur. */
+	private dropAsk(): void {
+		if (this.askScope) this.app.keymap.popScope(this.askScope);
+		this.askScope = null;
+		this.askEl = null;
+		this.askPath = null;
 	}
 
 	/** Show this run, or (null) the latest run of the note in view. */
@@ -136,6 +166,13 @@ export class ReportView extends ItemView {
 		}
 	}
 
+	/** Put the cursor in this note's instruction box. False when the panel shows none for it. */
+	focusPrompt(path: string): boolean {
+		if (!this.askEl || this.askPath !== path) return false;
+		this.askEl.focus();
+		return true;
+	}
+
 	/** True when the panel shows a report of some other run. */
 	showsOtherRun(runId: number): boolean {
 		return this.bodyKey.startsWith("run:") && this.bodyKey !== `run:${runId}`;
@@ -145,6 +182,12 @@ export class ReportView extends ItemView {
 	noteRenamed(oldPath: string, newPath: string): void {
 		if (this.followPath === oldPath) this.followPath = newPath;
 		if (this.bodyKey === `note:${oldPath}`) this.bodyKey = `note:${newPath}`;
+		if (this.askPath === oldPath) this.askPath = newPath;
+		const draft = this.drafts.get(oldPath);
+		if (draft !== undefined) {
+			this.drafts.delete(oldPath);
+			this.drafts.set(newPath, draft);
+		}
 	}
 
 	private follow(path: string): void {
@@ -296,6 +339,7 @@ export class ReportView extends ItemView {
 		this.elapsedEl = null;
 		this.logEl = null;
 		this.logCount = 0;
+		this.dropAsk();
 
 		const root = this.bodyEl;
 		root.empty();
@@ -346,14 +390,67 @@ export class ReportView extends ItemView {
 		}
 
 		const dryRun = this.plugin.settings.permissionMode === "plan";
-		const actions = header.createDiv({ cls: "fix-markdown-actions" });
-		this.button(actions, "wand-2", dryRun ? "Check this note" : "Fix this note", () => {
-			void this.plugin.fix(file);
-		}).addClass("mod-cta");
+		this.renderAsk(header, file.path, {
+			placeholder: "Instructions for Claude (optional)",
+			icon: "wand-2",
+			label: dryRun ? "Check this note" : "Fix this note",
+			hint: "Run the skill on this note, with your instructions if you wrote any",
+			optional: true,
+			send: (instructions) => this.fixWith(file, instructions),
+		});
+	}
+
+	/** Start a fix with what was typed, which is kept until the run is on its way. */
+	private fixWith(file: TFile, instructions: string, after?: FixRun): void {
+		void this.plugin.fix(file, {
+			instructions,
+			after,
+			// By the path it has then: the note can be renamed before the run starts.
+			onStart: () => this.drafts.delete(file.path),
+		});
+	}
+
+	/** A box for telling Claude what to do, and the button that sends it. */
+	private renderAsk(parent: HTMLElement, notePath: string, ask: Ask): void {
+		const box = parent.createDiv({ cls: "fix-markdown-ask" });
+		const input = box.createEl("textarea", {
+			cls: "fix-markdown-ask-input",
+			attr: { rows: "2", placeholder: ask.placeholder, "aria-label": ask.placeholder },
+		});
+		input.value = this.drafts.get(notePath) ?? "";
+		this.askEl = input;
+		this.askPath = notePath;
+
+		const send = (): void => {
+			const instructions = input.value.trim();
+			if (instructions || ask.optional) ask.send(instructions);
+		};
+		const button = this.button(box, ask.icon, ask.label, send);
+		button.addClass("mod-cta");
+		button.setAttribute("aria-label", `${ask.hint} (${Platform.isMacOS ? "⌘" : "Ctrl+"}↵)`);
+		const sync = (): void => {
+			button.disabled = !ask.optional && input.value.trim() === "";
+		};
+		sync();
+		input.addEventListener("input", () => {
+			this.drafts.set(this.askPath ?? notePath, input.value);
+			sync();
+		});
+		// Mod+Enter is a hotkey of Obsidian's own (open the link under the cursor), which
+		// takes the key before the box sees it: a scope of the box's own comes first.
+		const scope = new Scope(this.app.scope);
+		scope.register(["Mod"], "Enter", () => {
+			send();
+			return false;
+		});
+		this.askScope = scope;
+		input.addEventListener("focus", () => this.app.keymap.pushScope(scope));
+		input.addEventListener("blur", () => this.app.keymap.popScope(scope));
 	}
 
 	private statusLabel(run: FixRun): string {
 		if (run.status === "done" && run.dryRun) return "Dry run";
+		if (run.status === "done" && run.adjusts) return "Adjusted";
 		return STATUS_TEXT[run.status];
 	}
 
@@ -407,6 +504,11 @@ export class ReportView extends ItemView {
 				text: "No source URL in the note's properties: Claude could not compare with the original.",
 			});
 		}
+		if (run.instructions) {
+			const asked = header.createDiv({ cls: "fix-markdown-asked" });
+			asked.createDiv({ cls: "fix-markdown-asked-label", text: "You asked" });
+			asked.createDiv({ text: run.instructions });
+		}
 
 		const actions = header.createDiv({ cls: "fix-markdown-actions" });
 		if (run.status === "running") {
@@ -428,6 +530,34 @@ export class ReportView extends ItemView {
 			const file = this.app.vault.getAbstractFileByPath(run.notePath);
 			if (file instanceof TFile) void this.plugin.fix(file);
 		});
+
+		// Only the note's latest run can be carried on: an older one has a link to it.
+		if (latest !== run) return;
+		const dryRun = this.plugin.settings.permissionMode === "plan";
+		// Without a session to carry on, the instructions go to a new fix.
+		const resumable = Boolean(sessionId);
+		this.renderAsk(header, run.notePath, {
+			placeholder: resumable
+				? "Tell Claude what to adjust"
+				: "Instructions for Claude for a new fix",
+			icon: resumable ? "corner-down-left" : "wand-2",
+			label: resumable
+				? dryRun
+					? "Ask Claude"
+					: "Adjust"
+				: dryRun
+					? "Check with these instructions"
+					: "Fix with these instructions",
+			hint: resumable
+				? "Claude carries on from this run: it knows what it found and did"
+				: "Start a new fix of this note with your instructions",
+			optional: false,
+			send: (instructions) => {
+				const file = this.app.vault.getAbstractFileByPath(run.notePath);
+				if (file instanceof TFile) this.fixWith(file, instructions, run);
+				else new Notice("The note is gone.");
+			},
+		});
 	}
 
 	private button(
@@ -435,7 +565,7 @@ export class ReportView extends ItemView {
 		icon: string,
 		label: string,
 		onClick: (label: HTMLElement) => void,
-	): HTMLElement {
+	): HTMLButtonElement {
 		const button = parent.createEl("button", { cls: "fix-markdown-button" });
 		const iconEl = button.createSpan();
 		setIcon(iconEl, icon);

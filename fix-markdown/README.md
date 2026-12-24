@@ -10,7 +10,7 @@ URL it was clipped from.
 - **Note header** — a wand icon at the top right of every note.
 - **Left ribbon** — the same icon.
 - **Right-click a note** (file explorer or tab menu) → *Fix Markdown with Claude*.
-- **Command palette** — *Fix current note with Claude*, *Cancel fixing the current note*, *Cancel all running fixes*, *Show the fix report*.
+- **Command palette** — *Fix current note with Claude*, *Fix current note with instructions*, *Cancel fixing the current note*, *Cancel all running fixes*, *Show the fix report*.
 
 ## What a click does
 
@@ -40,7 +40,8 @@ URL it was clipped from.
    - **Not allowed** — actions the permission setting refused;
    - buttons to **Undo** (puts the note back as it was before the fix; new
      attachments are kept), **Copy resume command** (`claude --resume <id>`, to
-     carry on in a terminal from the vault) and **Fix again**.
+     carry on in a terminal from the vault) and **Fix again**;
+   - a box to **tell Claude what to adjust** (below).
 
 If the note's name says nothing about it (`Post by @someone on X`), Claude
 suggests a better one and the plugin renames the note through Obsidian, so links
@@ -48,6 +49,35 @@ to it are updated. The report shows the old name, and Undo brings it back. If
 another note in the folder has that name, the new one gets a number and the
 report says so, as it may be the same article clipped twice. A name that is
 already good is left alone. The rules for a good name are in the skill.
+
+## Telling Claude what to adjust
+
+Under the buttons of a finished run is a box: write what should be different
+("keep the comments", "the images in tip 3 are in the wrong order") and press
+**Adjust** (or Cmd-Enter). The plugin runs
+
+```
+claude -p '<your request, with the note's path>' --resume <session id of that run> …
+```
+
+so Claude carries on from the fix it just made: it knows what it found, what it
+changed and where the source is, and does only what you ask. Your request wins
+where it differs from the skill's rules. The result is a run of its own, marked
+*Adjusted*, with your request at the top, its own diff and its own Undo, which
+goes back to the note as the first fix left it. You can adjust again as often
+as you like.
+
+- Only a note's latest run has the box; an older one links to the latest.
+- A note that hasn't been fixed in this session has the same box above *Fix
+  this note*, for instructions to go with the first fix (optional). The command
+  *Fix current note with instructions* opens the panel with the cursor in it.
+- A run without a Claude session to carry on (it failed before starting, or the
+  session is gone) sends the instructions with a new fix instead.
+- What you typed stays in the box until a run starts with it.
+- Claude Code records the system prompt on a session's first run and reuses it
+  on `--resume`, so what differs in an adjust round (dry run or not, the
+  confirmation for a protected folder) is said in the message itself
+  (`buildAdjustPrompt` in `src/main.ts`).
 
 *Open the report panel* in settings picks when the panel appears: right away
 (default), when the fix is done, or only when you click the notice. The command

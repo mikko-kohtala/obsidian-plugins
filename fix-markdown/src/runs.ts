@@ -16,6 +16,10 @@ export interface FixRun {
 	noteName: string;
 	sourceUrl: string | null;
 	dryRun: boolean;
+	/** What the user told Claude to do in this run, if they wrote anything. */
+	instructions?: string;
+	/** True when the run carried on the Claude session of the note's run before it. */
+	adjusts?: boolean;
 	startedAt: number;
 	status: "running" | "done" | "failed" | "cancelled";
 	log: LogEntry[];

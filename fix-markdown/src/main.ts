@@ -52,10 +52,75 @@ export function sourceUrl(frontmatter: Record<string, unknown> | undefined): str
 	return null;
 }
 
-export function buildPrompt(skill: string, notePath: string, url: string | null): string {
-	// Quote the path: note names have spaces, and may have quotes of their own.
-	const quoted = `"${notePath.replace(/(["\\])/g, "\\$1")}"`;
-	return `/${skill} ${quoted}${url ? ` ${url}` : ""}`;
+/** Quoted: note names have spaces, and may have quotes of their own. */
+function quotePath(notePath: string): string {
+	return `"${notePath.replace(/(["\\])/g, "\\$1")}"`;
+}
+
+export function buildPrompt(
+	skill: string,
+	notePath: string,
+	url: string | null,
+	instructions?: string,
+): string {
+	const command = `/${skill} ${quotePath(notePath)}${url ? ` ${url}` : ""}`;
+	if (!instructions) return command;
+	return `${command}\n\nThe user added these instructions for this fix. Follow them, also where they differ from the skill's rules:\n\n${instructions}`;
+}
+
+/** What `fix` can be told beyond which note to fix. */
+export interface FixOptions {
+	/** What the user wants done, in their own words. */
+	instructions?: string;
+	/** A finished run of the same note: with instructions, its Claude session is carried on. */
+	after?: FixRun;
+	/** Called once the run is in the list, so not when the fix was called off. */
+	onStart?: () => void;
+}
+
+export interface AdjustContext {
+	notePath: string;
+	instructions: string;
+	/** This round may change nothing. */
+	dryRun: boolean;
+	/** The run being carried on was a dry run. */
+	wasDryRun: boolean;
+	/** The user undid that run's changes to the note. */
+	undone: boolean;
+	confirmedProtected: boolean;
+}
+
+/**
+ * The message that carries on a finished run's session. The session keeps the
+ * system prompt of its first run (see ClaudeOptions.systemPrompt), so whatever
+ * is different this time has to be said here.
+ */
+export function buildAdjustPrompt(context: AdjustContext): string {
+	const lines = [
+		`The user read your report and now asks for what is below. The note is at ${quotePath(context.notePath)}.`,
+		context.undone
+			? "They undid your changes to the note first, so it is back as it was before you started. The files you made are still there."
+			: "It may have been renamed, marked as fixed or edited since your last turn.",
+		"Read the note again before you change it. Follow the user's request, also where it differs from the skill's rules, and keep to the skill for everything else.",
+	];
+	if (context.dryRun) {
+		lines.push("This round is a dry run: change nothing, and report what you would change.");
+	} else if (context.wasDryRun) {
+		lines.push("This round is not a dry run any more: make the changes.");
+	}
+	if (context.confirmedProtected) {
+		lines.push(
+			"The user was asked and confirmed that this note may be changed even though it is in a folder of already-ingested sources.",
+		);
+	}
+	lines.push(
+		"The same rules as before apply: nobody can answer a question, and your final message is the report, in the same sections, about this round only.",
+		"",
+		"The user's request:",
+		"",
+		context.instructions,
+	);
+	return lines.join("\n");
 }
 
 export function buildSystemPrompt(dryRun: boolean, confirmedProtected: boolean): string {
@@ -104,6 +169,16 @@ export default class FixMarkdownPlugin extends Plugin {
 				const file = this.app.workspace.getActiveViewOfType(MarkdownView)?.file;
 				if (!file) return false;
 				if (!checking) void this.fix(file);
+				return true;
+			},
+		});
+		this.addCommand({
+			id: "instruct",
+			name: "Fix current note with instructions",
+			checkCallback: (checking) => {
+				const file = this.app.workspace.getActiveViewOfType(MarkdownView)?.file;
+				if (!file) return false;
+				if (!checking) void this.showInstructions(file);
 				return true;
 			},
 		});
@@ -297,6 +372,19 @@ export default class FixMarkdownPlugin extends Plugin {
 		if (leaf.view instanceof ReportView) leaf.view.show(runId);
 	}
 
+	/** Open the report panel on this note, with the cursor in its instruction box. */
+	private async showInstructions(file: TFile): Promise<void> {
+		const run = this.latestRun(file.path);
+		await this.showReport(run?.id ?? null);
+		if (run?.status === "running") {
+			new Notice(
+				`Claude is still fixing "${file.basename}": tell it what to adjust when it is done.`,
+			);
+			return;
+		}
+		for (const view of this.reportViews()) if (view.focusPrompt(file.path)) return;
+	}
+
 	private reportViews(): ReportView[] {
 		return this.app.workspace
 			.getLeavesOfType(REPORT_VIEW)
@@ -330,7 +418,7 @@ export default class FixMarkdownPlugin extends Plugin {
 		}
 	}
 
-	async fix(file: TFile): Promise<void> {
+	async fix(file: TFile, options: FixOptions = {}): Promise<void> {
 		const adapter = this.app.vault.adapter;
 		if (!(adapter instanceof FileSystemAdapter)) {
 			new Notice("Fix Markdown needs a vault stored on this computer.");
@@ -359,12 +447,31 @@ export default class FixMarkdownPlugin extends Plugin {
 		const url = this.noteSourceUrl(file);
 		const startName = file.basename;
 
+		// With instructions and a finished run of this note to go on from, Claude
+		// carries on that run's session: it knows what it found and did.
+		const instructions = options.instructions?.trim() || undefined;
+		const previous = options.after?.notePath === file.path ? options.after : undefined;
+		const resume = instructions ? previous?.result?.sessionId : undefined;
+		const prompt =
+			instructions && previous && resume
+				? buildAdjustPrompt({
+						notePath: file.path,
+						instructions,
+						dryRun,
+						wasDryRun: previous.dryRun,
+						undone: previous.undone === true,
+						confirmedProtected,
+					})
+				: buildPrompt(this.settings.skill, file.path, url, instructions);
+
 		const run: FixRun = {
 			id: this.nextId++,
 			notePath: file.path,
 			noteName: file.basename,
 			sourceUrl: url,
 			dryRun,
+			instructions,
+			adjusts: resume !== undefined,
 			startedAt: Date.now(),
 			status: "running",
 			log: [],
@@ -378,6 +485,7 @@ export default class FixMarkdownPlugin extends Plugin {
 		};
 		this.runs.unshift(run);
 		this.runs.splice(KEEP_RUNS);
+		options.onStart?.();
 
 		// Other files the run touches (attachments, mostly). Claude writes to disk;
 		// Obsidian's file watcher turns that into these events. With several fixes
@@ -417,8 +525,9 @@ export default class FixMarkdownPlugin extends Plugin {
 				claudePath: this.settings.claudePath,
 				extraPath: this.settings.extraPath,
 				cwd: adapter.getBasePath(),
-				prompt: buildPrompt(this.settings.skill, file.path, url),
+				prompt,
 				systemPrompt: buildSystemPrompt(dryRun, confirmedProtected),
+				resume,
 				permissionMode: this.settings.permissionMode,
 				model: this.settings.model,
 				effort: this.settings.effort,
@@ -439,7 +548,7 @@ export default class FixMarkdownPlugin extends Plugin {
 			await this.showReport(run.id);
 		} else {
 			progress = new Notice(
-				`${dryRun ? "Checking" : "Fixing"} "${file.basename}" with Claude… Click to watch.`,
+				`${dryRun ? "Checking" : resume ? "Adjusting" : "Fixing"} "${file.basename}" with Claude… Click to watch.`,
 				0,
 			);
 			this.onNoticeClick(progress, () => void this.showReport(run.id));
@@ -450,6 +559,9 @@ export default class FixMarkdownPlugin extends Plugin {
 		progress?.hide();
 
 		run.result = result;
+		// A session that could not be carried on at all (it is gone) won't work next
+		// time either: without its id, the next instructions start a new fix.
+		if (resume && !result.ok && result.turns === 0) result.sessionId = undefined;
 		// Claude's last message is the report, which has its own section.
 		const last = run.log[run.log.length - 1];
 		if (last?.kind === "text" && last.text.trim() === result.report.trim()) run.log.pop();

@@ -20,8 +20,14 @@ export interface ClaudeOptions {
 	/** Working directory: the vault, so its .claude/skills are found. */
 	cwd: string;
 	prompt: string;
-	/** Extra system prompt for this run. */
+	/**
+	 * Extra system prompt for this run. Claude Code records the system prompt on a
+	 * session's first run and reuses that record when the session is resumed, so
+	 * with `resume` this only counts once the conversation has been compacted.
+	 */
 	systemPrompt: string;
+	/** Session id of an earlier run to carry on from. Unset = a new session. */
+	resume?: string;
 	permissionMode: PermissionMode;
 	/** Empty = Claude Code's default model. */
 	model: string;
@@ -155,6 +161,7 @@ export function runClaude(
 		"--append-system-prompt",
 		options.systemPrompt,
 	];
+	if (options.resume) args.push("--resume", options.resume);
 	if (options.model.trim()) args.push("--model", options.model.trim());
 	if (options.effort) args.push("--effort", options.effort);
 
@@ -165,6 +172,8 @@ export function runClaude(
 	});
 
 	let finished = false;
+	/** The result came without a message: stderr may say why (a session that is gone). */
+	let silent = false;
 	let stderr = "";
 	let pending = "";
 	let timedOut = false;
@@ -197,6 +206,7 @@ export function runClaude(
 		} else if (event["type"] === "result") {
 			finished = true;
 			result.ok = event["is_error"] !== true && event["subtype"] === "success";
+			silent = !text(event["result"]);
 			result.report =
 				text(event["result"]) || `Claude stopped without a report (${text(event["subtype"])}).`;
 			if (typeof event["num_turns"] === "number") result.turns = event["num_turns"];
@@ -246,6 +256,8 @@ export function runClaude(
 			} else if (!finished) {
 				result.ok = false;
 				result.report = problem || stderr.trim() || "Claude exited without a result.";
+			} else if (!result.ok && silent && stderr.trim()) {
+				result.report = stderr.trim();
 			}
 			resolve(result);
 		};
